@@ -30,12 +30,12 @@ svg { flex-shrink: 0; }
 .auth-card h1 { font-size: 22px; line-height: 28px; margin-bottom: 8px; }
 form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
 .auth-card form { display: flex; flex-direction: column; gap: 16px; }
-.professional-demo { padding: 16px; border-radius: 8px; background: var(--primary-container); }
-.professional-demo strong { color: var(--on-primary-container); }
-.professional-demo dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 12px 0; }
-.professional-demo dt { color: var(--muted); }
-.professional-demo dd { margin: 0; font: 600 14px/1.45 monospace; user-select: all; overflow-wrap: anywhere; }
-.professional-demo p { font-size: 12px; }
+.demo-credentials { padding: 16px; border-radius: 8px; background: var(--primary-container); }
+.demo-credentials strong { color: var(--on-primary-container); }
+.demo-credentials dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 12px 0; }
+.demo-credentials dt { color: var(--muted); }
+.demo-credentials dd { margin: 0; font: 600 14px/1.45 monospace; user-select: all; overflow-wrap: anywhere; }
+.demo-credentials p { font-size: 12px; }
 form input:not([type=search]) { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--outline); border-radius: 8px; background: white; color: var(--ink); font: inherit; font-weight: 400; }
 .password-field { display: flex; border: 1px solid var(--outline); border-radius: 8px; overflow: hidden; }
 .password-field input:not([type=search]) { border: 0; min-width: 0; }
