@@ -11,6 +11,14 @@ export function AuthForm({ professional = false, signup = false }: { professiona
     <section className="auth-card">
       <div><h1>{professional ? 'Service professional log in' : signup ? 'Create your account' : 'Customer log in'}</h1>
         <p>{professional ? 'Sign in to manage your assigned Urban Company appointments.' : signup ? 'Book home services and keep track of your appointments.' : 'Welcome back. Manage your bookings and service updates.'}</p></div>
+      {professional && <aside className="professional-demo" aria-label="Professional demo account">
+        <strong>Use these details to try the demo</strong>
+        <dl>
+          <dt>Email</dt><dd>rahul@uc.demo.test</dd>
+          <dt>Password</dt><dd>ProviderDemo!2026</dd>
+        </dl>
+        <p>This account is shared. Use fictional booking details only.</p>
+      </aside>}
       <form onSubmit={async (event) => {
         event.preventDefault(); if (pending) return;
         const form = new FormData(event.currentTarget); setPending(true); setError(null);
@@ -28,6 +36,6 @@ export function AuthForm({ professional = false, signup = false }: { professiona
       </form>
       {professional ? <p className="fine-print">One predefined professional account. Professional self-signup is not available.</p> : <p>{signup ? 'Already have an account? ' : 'New to the demo? '}<a className="text-link" href={signup ? '/customer/login' : '/customer/signup'}>{signup ? 'Log in' : 'Sign up'}</a></p>}
     </section>
-    <aside className="demo-account-note"><strong>Demo accounts only</strong><p>Test account details are in the project README. Use fictional information when creating an account. No email verification or real service booking takes place here.</p></aside>
+    {!professional && <aside className="demo-account-note"><strong>Demo accounts only</strong><p>Test account details are in the project README. Use fictional information when creating an account. No email verification or real service booking takes place here.</p></aside>}
   </div></main>;
 }
