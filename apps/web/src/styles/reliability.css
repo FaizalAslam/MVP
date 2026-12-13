@@ -1,0 +1,30 @@
+.reliability-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; max-width:1200px; width:100%; margin:0 auto; padding:12px 24px; border-bottom:1px solid var(--divider); }
+.shared-clock { color:var(--muted); font-size:12px; }
+.reliability-card { border:1px solid var(--divider); border-radius:12px; padding:24px; margin:20px 0; display:grid; gap:12px; background:white; }
+.reliability-card h2,.reliability-card p { margin:0; }
+.reliability-title { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+.reliability-title strong { font-size:13px; color:var(--primary); }
+.reliability-note { font-size:12px; color:var(--muted); line-height:1.7; }
+.check-in-required { background:#fffbeb; border-color:#e6be58; }
+.check-in-required .reliability-title strong { color:#805018; }
+.call-record summary { cursor:pointer; min-height:44px; display:flex; align-items:center; font-weight:600; }
+.call-record ol { padding-left:24px; line-height:1.8; }
+.reliability-dialog { width:min(600px,calc(100% - 32px)); max-height:calc(100dvh - 48px); padding:28px; border:1px solid var(--divider); border-radius:16px; box-shadow:0 24px 64px #0003; overflow-y:auto; }
+.reliability-dialog::backdrop { background:#0006; }
+.reliability-dialog h2 { margin-bottom:16px; }
+.reliability-dialog form,.demo-login,.clock-controls,.operator-response { display:grid; gap:12px; margin:16px 0; }
+.reliability-dialog input,.reliability-dialog select,.reliability-dialog textarea,.demo-page input:not([type=checkbox]),.demo-page select,.demo-page textarea { width:100%; min-height:44px; padding:12px; border:1px solid var(--outline); border-radius:8px; background:white; font:inherit; color:#0f0f0f; }
+.reliability-dialog > .button { margin-top:16px; }
+.reliability-dialog [role=alert],.demo-page [role=alert] { color:#a02727; }
+.inbox-list { list-style:none; padding:0; margin:12px 0; }
+.inbox-list li { border-top:1px solid var(--divider); padding:16px 0; display:grid; gap:8px; }
+.inbox-list small { color:var(--muted); }
+.inbox-list .inbox-read { background:#fafafa; }
+.demo-page { width:min(900px,100%); padding:32px 24px; margin:0 auto; overflow-wrap:anywhere; }
+.demo-page h1 { margin:20px 0 12px; }
+.checkpoint-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+.demo-stages { padding-left:24px; line-height:1.8; font-size:13px; }
+.demo-call { border-top:1px solid var(--divider); padding-top:16px; display:grid; gap:12px; }
+.demo-page .checkbox-label { display:flex; align-items:center; gap:10px; min-height:44px; }
+.demo-page .checkbox-label input { width:20px; height:20px; min-height:20px; margin:0; }
+@media (max-width:600px) { .reliability-toolbar { padding:12px 16px; } .reliability-card { padding:18px; } .reliability-dialog { padding:20px; } .demo-page { padding:24px 16px; } }

@@ -1,0 +1,9 @@
+.replacement-arrival { margin-top: 20px; padding: 24px; border: 1px solid var(--divider); border-radius: var(--radius-card); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.replacement-arrival h2 { display: flex; align-items: center; gap: 10px; }
+.replacement-delayed { background: var(--warning-surface); border-color: #ead2ac; }
+.replacement-delayed h2 { color: var(--warning-ink); }
+.status-badge.status-delayed { background: var(--warning-surface); color: var(--warning-ink); }
+.replacement-offers { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.replacement-offer { display: flex; flex-direction: column; gap: 16px; width: 100%; border: 1px solid var(--divider); border-radius: var(--radius-card); background: white; padding: 20px; }
+.replacement-offer h3 { margin: 0 0 8px; }
+@media(max-width: 600px) { .replacement-arrival { padding: 20px 16px; } .replacement-offer { padding: 16px; } }

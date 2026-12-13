@@ -1,0 +1,31 @@
+/* Direct values from the design system included in both uploaded wireframe ZIPs.
+   These describe the supplied design, not independently verified UC brand standards. */
+:root {
+  --primary: #6e42e5;
+  --on-primary: #ffffff;
+  --primary-container: #f3effd;
+  --on-primary-container: #4a25aa;
+  --surface: #ffffff;
+  --ink: #0f0f0f;
+  --surface-low: #f7f7f7;
+  --muted: #545454;
+  --outline: #d1d5db;
+  --divider: #e5e7eb;
+  --success: #15803d;
+  --warning-surface: #fef6e6;
+  --warning-ink: #92400e;
+  --error: #b91c1c;
+  --font-body: 'Inter', Arial, sans-serif;
+  --font-heading: 'Plus Jakarta Sans', 'Inter', Arial, sans-serif;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-button: 8px;
+  --radius-card: 12px;
+  --radius-large: 16px;
+  --width-home: 1200px;
+  --width-focus: 760px;
+}

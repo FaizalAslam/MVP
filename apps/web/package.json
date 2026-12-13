@@ -1,0 +1,8 @@
+{
+  "name": "@uc/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "description": "Web source package; dependencies and scripts are managed from the MVP root"
+}
