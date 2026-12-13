@@ -13,9 +13,11 @@ The exact uploaded filenames were found in the user's Downloads folder after the
 
 Each extraction contains a `stitch_multiplatform_ui_wireframe_design` directory. Screen paths below are relative to that directory. `wireframe-inventory.json` records each HTML path, title and digest. Archive entries were checked for traversal, unexpected absolute paths and oversized files before extraction.
 
-## Screen mapping
+## Dimensions and screen mapping
 
-| Source screen / code.html | PRD mapping | Planned route or component | Notes |
+The sources are responsive HTML. The three customer app layouts specify a 448 px maximum column and an 884 px minimum height. Customer web and all eight professional layouts specify a 1024 px minimum height with a 1152 px outer width limit. The two embedded homepage images measure 1376 × 768 px each. No fixed full-screen screenshot dimensions are encoded in the archives. Phase 7 checked both ZIP digests and all 14 HTML digests against the inventory.
+
+| Source screen / code.html | PRD mapping | Route or component | Notes |
 | --- | --- | --- | --- |
 | customer: uc_homepage_website | S04 | /uc, HomePage | Desktop two-column discovery, promotional imagery, service grid and spotlight |
 | customer: uc_homepage_app | S04 | /uc responsive variant | Mobile header, cards and bottom navigation |

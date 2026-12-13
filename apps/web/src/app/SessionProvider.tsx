@@ -4,6 +4,7 @@ import type { SessionResponse, SessionUser, UserRole } from '../../../../package
 import { api } from '../api/client';
 
 interface SessionContextValue {
+  demoEnabled?: boolean;
   user: SessionUser | null;
   csrfToken: string | null;
   loading: boolean;
@@ -51,7 +52,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     window.location.assign(roleHome(result.user));
   }
   async function logout() {
-    await api<SessionResponse>('/api/auth/logout', { method: 'POST', body: {}, csrf: session.csrfToken });
+    await api<SessionResponse>('/api/auth/logout', { method: 'POST', body: {}, csrf: session.csrfToken, idempotencyKey: crypto.randomUUID() });
     // Keep the private-route guard in its loading state until the public page loads.
     // Otherwise clearing the user can race this navigation with a login redirect.
     ++generation.current; setLoading(true); setSession({ user: null, csrfToken: null });

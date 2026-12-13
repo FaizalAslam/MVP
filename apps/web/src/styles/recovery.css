@@ -18,3 +18,7 @@
 .schedule-history { padding-left:20px; display:grid; gap:12px; }
 .service-finished { padding:16px; background:#f0fdf4; color:var(--success); margin-top:20px; border-radius:8px; }
 @media(max-width:600px) { .recovery-panel,.arrival-decision { padding:20px 16px; } .recovery-panel .inline-actions > .button,.arrival-decision .inline-actions > .button { width:100%; } }
+.restore-professional { display:grid; gap:12px; margin-block:20px; }
+.restore-professional h3 { margin:0; }
+.restore-professional label { display:flex; gap:12px; align-items:center; min-height:44px; }
+.reliability-dialog .restore-professional input { width:20px; height:20px; min-height:20px; margin:0; flex-shrink:0; }

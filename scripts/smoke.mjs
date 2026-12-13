@@ -23,7 +23,10 @@ try {
   for (const asset of assets) assert.equal((await fetch(base + asset)).status, 200);
   const health = await fetch(base + '/api/health').then((response) => response.json());
   assert.equal(health.status, 'ok');
-  assert.ok(health.database.schemaVersion >= 2);
+  assert.ok(health.database.schemaVersion >= 8);
+  assert.equal(health.phase, 7);
+  assert.equal((await fetch(base + '/demo')).status, 404);
+  assert.equal((await fetch(base + '/api/demo/reset', { method: 'POST' })).status, 404);
   const foundation = await fetch(base + '/api/foundation').then((response) => response.json());
   assert.equal(foundation.services[0].id, 'ac-service');
   assert.equal(foundation.policy.firstPromptBeforeMinutes, 60);

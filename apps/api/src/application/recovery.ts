@@ -17,9 +17,10 @@ function fields(body: Record<string, unknown>, allowed: string[]) {
   if (Object.keys(body).some((key) => !['idempotencyKey', ...allowed].includes(key))) throw new ApiError(400, 'INVALID_INPUT', 'The request includes unsupported fields.');
 }
 function current(booking: BookingDetail, body: Record<string, unknown>, requireAssignment = false) {
-  if (body.expectedVersion !== booking.version || body.scheduleRevision !== booking.scheduleRevision) throw new ApiError(409, 'VERSION_CONFLICT', 'The appointment changed. Review its current details before confirming.');
+  const versions = { booking: booking.version, schedule: booking.scheduleRevision, assignment: booking.assignment?.version ?? null, eta: booking.assignment?.etaRevision ?? null };
+  if (body.expectedVersion !== booking.version || body.scheduleRevision !== booking.scheduleRevision) throw new ApiError(409, 'VERSION_CONFLICT', 'The appointment changed. Review its current details before confirming.', versions);
   if (requireAssignment && (!booking.assignment || !booking.activeAssignmentId || booking.assignment.id !== booking.activeAssignmentId || body.assignmentId !== booking.activeAssignmentId || body.assignmentVersion !== booking.assignment.version)) {
-    throw new ApiError(409, 'ASSIGNMENT_CHANGED', 'The assigned professional changed. Refresh the appointment.');
+    throw new ApiError(409, 'ASSIGNMENT_CHANGED', 'The assigned professional changed. Refresh the appointment.', versions);
   }
 }
 function command(db: DatabaseSync, user: SessionUser, name: string, body: Record<string, unknown>, action: () => BookingDetail): BookingDetail {
@@ -80,7 +81,7 @@ export function alternatives(db: DatabaseSync, user: SessionUser, bookingId: str
 
 export function recoverBooking(db: DatabaseSync, user: SessionUser, bookingId: string, action: 'wait' | 'cancel' | 'reschedule' | 'start' | 'human-support', body: Record<string, unknown>): BookingDetail {
   if (user.role !== 'customer') throw new ApiError(403, 'FORBIDDEN', 'Only the customer can make this choice.');
-  const extra = action === 'wait' ? ['assignmentId','assignmentVersion','etaRevision','etaUnknown'] : action === 'reschedule' ? ['slotId','slotVersion','date'] : action === 'start' ? ['assignmentId','assignmentVersion','etaRevision','confirmed'] : action === 'human-support' ? ['channel'] : ['confirmed'];
+  const extra = action === 'wait' ? ['assignmentId','assignmentVersion','etaRevision','etaUnknown'] : action === 'reschedule' ? ['slotId','slotVersion','date'] : action === 'start' ? ['assignmentId','assignmentVersion','etaRevision','confirmed'] : action === 'human-support' ? ['channel','confirmedOriginalAssignmentId','assignmentId','assignmentVersion'] : ['confirmed'];
   fields(body, ['expectedVersion', 'scheduleRevision', ...extra]);
   return command(db, user, `${bookingId}_${action}`, body, () => {
     const booking = getBooking(db, user, bookingId);
@@ -89,10 +90,25 @@ export function recoverBooking(db: DatabaseSync, user: SessionUser, bookingId: s
     if (action === 'human-support') {
       if (body.channel !== 'human_chat' && body.channel !== 'human_callback') throw new ApiError(400, 'INVALID_INPUT', 'Choose a human chat or callback request.');
       const existing = db.prepare("SELECT id FROM support_requests WHERE booking_id = ? AND customer_id = ? AND channel = ? AND state IN ('requested','queued','callback_requested','connected')").get(bookingId, user.id, body.channel);
-      if (existing) return booking;
+      const original = booking.originalProfessional;
+      const restore = body.confirmedOriginalAssignmentId !== undefined;
+      if (restore) {
+        current(booking, body, true);
+        if (!original || original.id !== body.confirmedOriginalAssignmentId || body.channel !== 'human_chat') {
+          throw new ApiError(409, 'ASSIGNMENT_CHANGED', 'Review the current assignment before requesting a change.');
+        }
+      } else if (existing) return booking;
       const available = db.prepare('SELECT support_available FROM recovery_settings WHERE singleton = 1').get()?.support_available === 1;
       const state = available ? body.channel === 'human_chat' ? 'queued' : 'callback_requested' : 'failed';
-      db.prepare('INSERT INTO support_requests VALUES (?, ?, ?, ?, ?, 1, ?)').run(randomUUID(), bookingId, user.id, body.channel, state, now);
+      const supportId = existing?.id ?? randomUUID();
+      if (!existing) db.prepare('INSERT INTO support_requests VALUES (?, ?, ?, ?, ?, 1, ?)').run(supportId, bookingId, user.id, body.channel, state, now);
+      if (restore && original && available) {
+        record(db, booking, user, 'original_professional_requested',
+          `You confirmed that ${original.name} arrived and asked a representative to restore the original assignment. Demo request only. Service has not started.`,
+          [], { supportId, originalAssignmentId: original.id, assignmentId: booking.activeAssignmentId, scheduleRevision: booking.scheduleRevision });
+        return getBooking(db, user, bookingId);
+      }
+      if (existing && !available) throw new ApiError(409, 'SUPPORT_UNAVAILABLE', 'Demo support is unavailable. Please try again later.');
       record(db, booking, user, 'human_support_requested', available ? 'Demo: your request for a human representative has been recorded. No real call or chat has been started.' : 'Demo support is unavailable. Your request could not be queued. No real call or chat has been started.', [], { channel: body.channel, state, simulated: true });
       return getBooking(db, user, bookingId);
     }
@@ -105,6 +121,11 @@ export function recoverBooking(db: DatabaseSync, user: SessionUser, bookingId: s
       if (assignment?.etaAt ? body.etaUnknown !== false || assignment.etaAt <= now : body.etaUnknown !== true) throw new ApiError(409, 'INVALID_ETA', 'Choose the current future ETA, or explicitly keep the appointment open with an unknown arrival time.');
       const type = assignment?.etaAt ? 'wait_for_eta' : 'keep_open_eta_unknown';
       if (!booking.decisions.some((item) => item.type === type && item.assignmentId === (assignment?.id ?? null) && item.scheduleRevision === booking.scheduleRevision && item.etaRevision === (assignment?.etaRevision ?? null))) {
+        if (assignment?.etaAt) {
+          db.prepare("UPDATE replacement_offers SET state = 'withdrawn', version = version + 1 WHERE state = 'open' AND search_id IN (SELECT id FROM replacement_searches WHERE booking_id = ? AND state = 'open')").run(bookingId);
+          db.prepare("UPDATE replacement_searches SET state = 'cancelled', version = version + 1 WHERE booking_id = ? AND state = 'open'").run(bookingId);
+          db.prepare("UPDATE bookings SET lifecycle = 'confirmed' WHERE id = ?").run(bookingId);
+        }
         decision(db, booking, type, assignment?.id ?? null, assignment?.etaRevision ?? null);
         record(db, booking, user, 'customer_waiting', assignment?.etaAt ? `Customer agreed to wait for arrival at ${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(assignment.etaAt))} IST.` : 'Customer chose to keep the appointment open; arrival time is not confirmed.', providers(db, bookingId), { assignmentId: assignment?.id ?? null, scheduleRevision: booking.scheduleRevision, etaRevision: assignment?.etaRevision ?? null, etaAt: assignment?.etaAt ?? null });
       }
@@ -112,7 +133,7 @@ export function recoverBooking(db: DatabaseSync, user: SessionUser, bookingId: s
     }
     if (action === 'cancel') {
       if (body.confirmed !== true) throw new ApiError(400, 'CUSTOMER_APPROVAL_REQUIRED', 'Confirm that you want to cancel this appointment.');
-      const afterDisruption = booking.history.some((item) => /delayed|provider_cancelled|declined|uncertainty|replacement_search|unresponsive/.test(item.type)) || booking.lifecycle === 'needs_recovery' || !!booking.assignment?.reason || !!booking.assignment?.etaAt && booking.assignment.etaAt > booking.startAt;
+      const afterDisruption = booking.history.some((item) => /delayed|provider_cancelled|declined|arrival_uncertain|uncertainty|replacement_search|unresponsive/.test(item.type)) || booking.lifecycle === 'needs_recovery' || !!booking.assignment?.reason || !!booking.assignment?.etaAt && booking.assignment.etaAt > booking.startAt;
       stopWork(db, bookingId); endAssignment(db, bookingId, 'cancelled_by_customer');
       decision(db, booking, 'cancel', booking.activeAssignmentId, booking.assignment?.etaRevision ?? null);
       db.prepare("UPDATE bookings SET lifecycle = 'cancelled_by_customer', active_assignment_id = NULL WHERE id = ?").run(bookingId);
@@ -165,6 +186,7 @@ export function providerProgress(db: DatabaseSync, user: SessionUser, assignment
       open(booking);
       if (booking.assignment.arrivalReportedAt) return booking;
       stopWork(db, bookingId);
+      db.prepare("UPDATE bookings SET lifecycle = 'confirmed' WHERE id = ?").run(bookingId);
       db.prepare('UPDATE assignments SET arrival_reported_at = ?, check_in_response_at = ?, eta_at = ?, eta_revision = eta_revision + 1, version = version + 1 WHERE id = ?').run(now, now, now, assignmentId);
       db.prepare('UPDATE check_in_cycles SET responded_at = ? WHERE assignment_id = ?').run(now, assignmentId);
       record(db, booking, user, 'provider_arrived', `${booking.assignment.professionalName} marked arrival. Customer confirmation is required before service starts. This is a demo report, not verified location.`, [providerId]);
@@ -177,5 +199,56 @@ export function providerProgress(db: DatabaseSync, user: SessionUser, assignment
       record(db, booking, user, 'service_completed', 'The customer-approved service was marked completed by the professional.', [providerId]);
     }
     return getBooking(db, user, bookingId);
+  });
+}
+
+/** Local representative actions share booking version and transaction guards with the customer. */
+export function handleSupport(db: DatabaseSync, supportId: string, body: Record<string, unknown>) {
+  const operator: SessionUser = { id: 'local-demo-operator', role: 'professional', providerId: null, displayName: 'Demo operator', email: '' };
+  return command(db, operator, `support_${supportId}`, body, () => {
+    const request = db.prepare("SELECT * FROM support_requests WHERE id = ? AND simulated = 1").get(supportId);
+    if (!request || !['queued','callback_requested','connected'].includes(String(request.state))) throw new ApiError(409, 'VERSION_CONFLICT', 'This request is no longer open.');
+    const customer: SessionUser = { ...operator, id: String(request.customer_id), role: 'customer' };
+    const booking = getBooking(db, customer, String(request.booking_id));
+    if (booking.version !== body.expectedVersion) throw new ApiError(409, 'VERSION_CONFLICT', 'The appointment changed. Refresh the request.', { booking: booking.version });
+    const now = clockNow(db);
+    const action = body.action;
+    if (action === 'reassign') {
+      const original = booking.originalProfessional;
+      const confirmation = db.prepare(`SELECT id FROM domain_events WHERE booking_id = ? AND actor = 'customer' AND actor_id = ?
+        AND type = 'original_professional_requested' AND aggregate_version = ? AND json_extract(payload,'$.supportId') = ?
+        AND json_extract(payload,'$.originalAssignmentId') = ? AND json_extract(payload,'$.assignmentId') = ?
+        AND json_extract(payload,'$.scheduleRevision') = ?`).get(booking.id, customer.id, booking.version, supportId, original?.id ?? null, booking.activeAssignmentId, booking.scheduleRevision);
+      if (!original || !confirmation) throw new ApiError(409, 'CUSTOMER_APPROVAL_REQUIRED', 'A current, explicit customer request to restore the original professional is required.');
+      const provider = db.prepare(`SELECT a.provider_id FROM assignments a JOIN bookings b ON b.id = a.booking_id
+        JOIN provider_services ps ON ps.provider_id = a.provider_id AND ps.service_id = b.service_id
+        JOIN provider_service_areas ar ON ar.provider_id = a.provider_id AND ar.service_area_id = b.service_area_id
+        WHERE a.id = ? AND a.state = 'unassigned_unresponsive'`).get(original.id);
+      const end = new Date(Math.max(Date.parse(now), Date.parse(booking.startAt)) + duration(booking) * 60_000).toISOString();
+      const block = provider && db.prepare(`SELECT travel_buffer_minutes AS buffer FROM provider_availability
+        WHERE provider_id = ? AND unixepoch(starts_at) + travel_buffer_minutes * 60 <= unixepoch(?)
+        AND unixepoch(ends_at) - travel_buffer_minutes * 60 >= unixepoch(?) LIMIT 1`).get(provider.provider_id!, now, end);
+      if (!block || !provider) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'The original professional is unavailable for the full appointment.');
+      const buffer = Number(block.buffer) * 60_000;
+      const id = randomUUID();
+      stopWork(db, booking.id);
+      endAssignment(db, booking.id, 'customer_requested_original');
+      db.prepare(`INSERT INTO assignments(id,booking_id,provider_id,schedule_revision,state,offered_at,accepted_at,check_in_response_at,eta_at,eta_revision,arrival_reported_at)
+        VALUES (?, ?, ?, ?, 'accepted', ?, ?, ?, ?, 1, ?)`).run(id, booking.id, provider.provider_id!, booking.scheduleRevision, now, now, now, now, now);
+      db.prepare("INSERT INTO reservations VALUES (?, ?, ?, ?, ?, ?, 'active')").run(randomUUID(), booking.id, id, provider.provider_id!,
+        new Date(Date.parse(now) - buffer).toISOString(), new Date(Date.parse(end) + buffer).toISOString());
+      db.prepare('UPDATE bookings SET active_assignment_id = ? WHERE id = ?').run(id, booking.id);
+      scheduleCheckIn(db, booking.id, id, booking.startAt, booking.scheduleRevision);
+      stopWork(db, booking.id);
+      db.prepare('UPDATE check_in_cycles SET responded_at = ? WHERE assignment_id = ?').run(now, id);
+      record(db, booking, operator, 'original_professional_restored',
+        `${original.name} was reassigned at the customer’s explicit request. Service still needs customer approval.`, providers(db, booking.id),
+        { supportId, assignmentId: id, confirmation: confirmation.id });
+    } else if (action === 'close' || (action === 'connect' && request.state !== 'connected')) {
+      record(db, booking, operator, action === 'close' ? 'support_closed' : 'support_connected',
+        action === 'close' ? 'The simulated support request was closed.' : 'Demo connection. No real call or chat started.', [], { supportId });
+    } else throw new ApiError(400, 'INVALID_INPUT', 'Choose an available support action.');
+    db.prepare('UPDATE support_requests SET state = ? WHERE id = ?').run(action === 'connect' ? 'connected' : 'closed', supportId);
+    return getBooking(db, customer, booking.id);
   });
 }

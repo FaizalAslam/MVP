@@ -82,7 +82,7 @@ export function createBooking(db: DatabaseSync, user: SessionUser, body: Record<
   return idempotent(db, user, 'create_booking', key, input, () => {
     const service = catalogue(db).services.find((item) => item.id === input.serviceId);
     if (!service) throw new ApiError(400, 'UNSUPPORTED_SERVICE_AREA', 'Choose a supported service.');
-    if (service.quoteVersion !== input.quoteVersion) throw new ApiError(409, 'QUOTE_CHANGED', 'The service quote changed. Review the current price and duration before confirming.');
+    if (service.quoteVersion !== input.quoteVersion) throw new ApiError(409, 'QUOTE_CHANGED', 'The service quote changed. Review the current price and duration before confirming.', { quote: service.quoteVersion });
     const selected = resolveSlot(db, input);
     const now = clockNow(db);
     if (selected.slot.startAt <= now) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'Choose a future appointment.');
@@ -114,11 +114,11 @@ export function respondToRequest(db: DatabaseSync, user: SessionUser, bookingId:
   return idempotent(db, user, `request_${action}`, key, input, () => {
     const booking = getBooking(db, user, bookingId);
     const assignment = booking.assignment;
-    if (booking.version !== input.expectedVersion || assignment?.version !== input.assignmentVersion || assignment.id !== input.assignmentId || booking.activeAssignmentId !== assignment.id || assignment.state !== 'offered' || booking.lifecycle !== 'pending_provider') {
-      throw new ApiError(409, 'STALE_APPOINTMENT', 'This request changed. Refresh to see its current status.');
+    if (booking.version !== input.expectedVersion || assignment?.version !== input.assignmentVersion || assignment.id !== input.assignmentId || booking.activeAssignmentId !== assignment.id || assignment.state !== 'offered' || !['pending_provider','needs_recovery'].includes(booking.lifecycle)) {
+      throw new ApiError(409, 'STALE_APPOINTMENT', 'This request changed. Refresh to see its current status.', { booking: booking.version, assignment: assignment?.version ?? null });
     }
     const now = clockNow(db);
-    if (booking.startAt <= now) throw new ApiError(409, 'REQUEST_EXPIRED', 'The appointment time has passed. This request can no longer be accepted or declined.');
+    if (action === 'accept' && booking.startAt <= now) throw new ApiError(409, 'REQUEST_EXPIRED', 'The appointment time has passed. This request can no longer be accepted.');
     if (action === 'accept') {
       const required = db.prepare(`SELECT c.id FROM check_in_cycles c JOIN bookings b ON b.id = c.booking_id
         JOIN assignments a ON a.id = c.assignment_id WHERE a.provider_id = ? AND b.active_assignment_id = a.id
@@ -133,7 +133,10 @@ export function respondToRequest(db: DatabaseSync, user: SessionUser, bookingId:
       db.prepare("UPDATE reservations SET status = 'released' WHERE assignment_id = ? AND status = 'active'").run(assignment.id);
       db.prepare("UPDATE bookings SET active_assignment_id = NULL, lifecycle = 'needs_recovery', version = version + 1 WHERE id = ?").run(bookingId);
       db.prepare("UPDATE check_in_cycles SET status = 'closed' WHERE assignment_id = ?").run(assignment.id);
-      db.prepare("UPDATE scheduled_jobs SET state = 'cancelled' WHERE cycle_id IN (SELECT id FROM check_in_cycles WHERE assignment_id = ?) AND state = 'pending'").run(assignment.id);
+      db.prepare("UPDATE scheduled_jobs SET state = 'cancelled' WHERE cycle_id IN (SELECT id FROM check_in_cycles WHERE assignment_id = ?) AND state IN ('pending','running','failed')").run(assignment.id);
+      db.prepare("UPDATE call_attempts SET outcome = 'cancelled', ended_at = ? WHERE cycle_id IN (SELECT id FROM check_in_cycles WHERE assignment_id = ?) AND outcome = 'scheduled'").run(now, assignment.id);
+      db.prepare("UPDATE replacement_offers SET state = 'withdrawn', version = version + 1 WHERE state = 'open' AND search_id IN (SELECT id FROM replacement_searches WHERE source_assignment_id = ?)").run(assignment.id);
+      db.prepare("UPDATE replacement_searches SET state = 'cancelled', version = version + 1 WHERE source_assignment_id = ? AND state = 'open'").run(assignment.id);
     }
     const owner = db.prepare('SELECT customer_id FROM bookings WHERE id = ?').get(bookingId);
     event(db, bookingId, booking.version + 1, user, action === 'accept' ? 'provider_request_accepted' : 'provider_request_declined',

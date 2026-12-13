@@ -26,8 +26,8 @@ try {
   const address = app.server.address(); assert.ok(address && typeof address === 'object');
   base = `http://127.0.0.1:${address.port}`; allowedOrigins.push(base);
   browser = await chromium.launch({ headless: true });
-  const customer = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  const professional = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const customer = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
+  const professional = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
   for (const context of [customer, professional]) context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.message)));
   const c = await customer.newPage(); const p = await professional.newPage();
   await c.goto(base); await c.getByRole('heading', { name: 'Choose how you want to continue' }).waitFor();
@@ -46,8 +46,14 @@ try {
   await c.getByRole('tab', { name: 'Completed', exact: true }).click();
   assert.equal(await c.getByRole('article').count(), 4);
   await c.getByRole('button', { name: 'Help', exact: true }).click();
-  await c.getByRole('dialog').waitFor(); await c.keyboard.press('Escape');
+  await c.getByRole('dialog').waitFor();
+  assert.equal(await c.getByRole('dialog').getByRole('link').count(), 6);
+  await c.keyboard.press('Escape');
   assert.equal(await c.getByRole('dialog').count(), 0);
+  await c.goto(base + '/profile'); await c.getByRole('link', { name: /Help center/ }).click();
+  await c.getByRole('dialog').getByRole('link', { name: /demo-upcoming/ }).click();
+  await c.getByRole('dialog').getByRole('button', { name: 'Request human chat' }).waitFor();
+  await c.keyboard.press('Escape');
   await c.goto(base + '/profile'); await c.getByRole('button', { name: 'Edit profile name' }).waitFor();
   await c.getByRole('button', { name: 'Edit profile name' }).click();
   await c.getByLabel('Full name', { exact: true }).fill('Ananya Updated');
@@ -74,7 +80,7 @@ try {
   await c.goto(base + '/profile'); await c.waitForURL('**/customer/login');
   console.log('PASS: professional portal/detail, role isolation and independent logout.');
 
-  const fresh = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 1024 } });
   const n = await fresh.newPage(); n.on('pageerror', (error) => errors.push(error.message));
   await n.goto(base + '/customer/signup');
   await n.getByLabel('Full name').fill('New Customer'); await n.getByLabel('Email address').fill('new-browser@example.test');
@@ -84,7 +90,7 @@ try {
   await n.screenshot({ path: directory + 'new-customer-empty.png', fullPage: true });
   console.log('PASS: customer signup creates an isolated account with empty history.');
 
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 884 }, isMobile: true, hasTouch: true });
   const m = await mobile.newPage(); m.on('pageerror', (error) => errors.push(error.message));
   await login(m); await m.getByRole('heading', { name: 'Our promises' }).waitFor();
   assert.equal(await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

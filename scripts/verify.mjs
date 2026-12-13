@@ -23,7 +23,8 @@ function fingerprint() {
 }
 const before = fingerprint();
 const results = [];
-const tests = readdirSync(new URL('../tests/integration/', import.meta.url)).filter((file) => file.endsWith('.test.ts')).sort().map((file) => `tests/integration/${file}`);
+const tests = ['unit','integration'].flatMap(folder =>
+  readdirSync(join(root, 'tests', folder)).filter(file => file.endsWith('.test.ts')).sort().map(file => `tests/${folder}/${file}`));
 for (const args of [['scripts/typecheck.mjs'], ['--test', ...tests], ['scripts/build.mjs'], ['scripts/e2e.mjs'], ['scripts/smoke.mjs'], ['scripts/smoke-dev.mjs']]) {
   console.log(`\nVerification: node ${args.join(' ')}`);
   const started = Date.now();
@@ -36,4 +37,4 @@ const after = fingerprint();
 if (after.digest !== before.digest) throw new Error('Source changed during verification. Rerun npm run verify against the integrated source.');
 mkdirSync(join(root, '.local'), { recursive: true });
 writeFileSync(join(root, '.local', 'verification-summary.json'), JSON.stringify({ verifiedAt: new Date().toISOString(), source: after, checks: results }, null, 2));
-console.log('\nPASS: all available integration, browser, build and smoke checks.');
+console.log('\nPASS: all available unit, integration, browser, build and smoke checks.');

@@ -29,7 +29,7 @@ export function readBookings(db: DatabaseSync, user: SessionUser, bookingId?: st
       SELECT candidate.id FROM assignments candidate WHERE candidate.booking_id = b.id
       ${providerView ? 'AND candidate.provider_id = ?' : ''}
       ORDER BY (candidate.state IN ('offered','accepted')) DESC, candidate.schedule_revision DESC,
-        candidate.offered_at DESC, candidate.id DESC LIMIT 1
+        candidate.offered_at DESC, candidate.rowid DESC LIMIT 1
     )
     LEFT JOIN providers p ON p.id = a.provider_id
     WHERE ${providerView ? 'a.id IS NOT NULL' : 'b.customer_id = ?'}
@@ -51,6 +51,11 @@ export function readBookings(db: DatabaseSync, user: SessionUser, bookingId?: st
         FROM booking_schedule_history WHERE booking_id = ? ORDER BY schedule_revision`).all(String(row.id)).map((item) => ({ ...item })) as unknown as BookingDetail['scheduleHistory'] : [],
       decisions: bookingId ? db.prepare(`SELECT type, assignment_id AS assignmentId, schedule_revision AS scheduleRevision,
         eta_revision AS etaRevision, created_at AS createdAt FROM customer_decisions WHERE booking_id = ? ORDER BY created_at, rowid`).all(String(row.id)).map((item) => ({ ...item })) as unknown as BookingDetail['decisions'] : [],
+      originalProfessional: bookingId && !providerView && row.activeAssignmentId && row.lifecycle === 'confirmed'
+        ? db.prepare(`SELECT p.name, a.id FROM assignments a JOIN providers p ON p.id = a.provider_id
+            JOIN assignments current ON current.id = ? AND current.provider_id != a.provider_id
+            WHERE a.booking_id = ? AND a.schedule_revision = ? AND a.state = 'unassigned_unresponsive'
+            ORDER BY a.rowid DESC LIMIT 1`).get(row.activeAssignmentId, row.id!, row.scheduleRevision!) as { name: string; id: string } | undefined ?? null : null,
       supportRequests: bookingId && !providerView ? db.prepare(`SELECT id, channel, state, created_at AS createdAt FROM support_requests
         WHERE booking_id = ? AND customer_id = ? ORDER BY created_at, rowid`).all(String(row.id), user.id).map((support) => ({ ...support, simulated: true })) as unknown as BookingDetail['supportRequests'] : [],
       assignment: row.assignmentId ? {
@@ -73,5 +78,5 @@ export function getBooking(db: DatabaseSync, user: SessionUser, bookingId: strin
 
 export function listBookings(db: DatabaseSync, user: SessionUser): BookingSummary[] {
   return readBookings(db, user).map(({ address: _address, history: _history, scheduleHistory: _schedules, decisions: _decisions,
-    supportRequests: _support, serviceStartedAt: _started, serviceCompletedAt: _completed, ...summary }) => summary);
+    originalProfessional: _original, supportRequests: _support, serviceStartedAt: _started, serviceCompletedAt: _completed, ...summary }) => summary);
 }

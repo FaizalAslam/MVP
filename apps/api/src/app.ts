@@ -18,7 +18,8 @@ import { createReliabilityRoutes } from './routes/reliability.ts';
 import { createRecoveryRoutes } from './routes/recovery.ts';
 import { createReplacementService, seedReplacementPool } from './application/replacements.ts';
 import { createReplacementRoutes } from './routes/replacements.ts';
-import { createDemoProgressRoutes } from './routes/demo-progress.ts';
+import { clearSimulations } from './application/demo-scenarios.ts';
+import { indiaDate } from './application/clock.ts';
 
 const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -36,6 +37,7 @@ export async function createApplication(options: {
   const db = openDatabase(options.databasePath);
   try {
     migrate(db); seedFoundation(db);
+    if (!options.demoMode) clearSimulations(db);
     if (options.seedDemoData) await seedDemoData(db, options.demoPasswords ?? { customer: 'CustomerDemo!2026', professional: 'ProviderDemo!2026' });
     seedBookableAvailability(db);
   } catch (error) { db.close(); throw error; }
@@ -44,14 +46,14 @@ export async function createApplication(options: {
     secureCookies: options.secureCookies ?? false, ...options.authOptions,
   });
   const live = createLiveUpdates(db, auth);
-  const api = createApiRoutes(db, auth, live);
+  const api = createApiRoutes(db, auth, live, !!options.demoMode);
   const recoveryRoutes = createRecoveryRoutes(db, auth, live, options);
-  const demoProgressRoutes = createDemoProgressRoutes(db, auth, options, live.publish);
   const clock = createClock(db, options.demoMode ?? false);
   const reliability = createReliabilityService(db, clock);
-  const reliabilityRoutes = createReliabilityRoutes(db, auth, clock, reliability, options);
   seedReplacementPool(db, clock);
   const replacements = createReplacementService(db, clock);
+  const reliabilityRoutes = createReliabilityRoutes(db, auth, clock, reliability, replacements, options);
+  let poolDay = indiaDate(clock.read().nowAt);
   const replacementRoutes = createReplacementRoutes(db, auth, replacements, options, live.publish);
   reliability.tick();
   replacements.refresh();
@@ -64,7 +66,6 @@ export async function createApplication(options: {
     try {
       const path = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
       if (path.startsWith('/api/')) {
-        if (await demoProgressRoutes(request, response, path)) return;
         if (await recoveryRoutes(request, response, path)) return;
         if (await replacementRoutes(request, response, path)) return;
         if (await reliabilityRoutes(request, response, path)) return;
@@ -72,6 +73,7 @@ export async function createApplication(options: {
         return;
       }
 
+      if (path === '/demo' && !options.demoMode) throw new ApiError(404, 'NOT_FOUND', 'Page not found.');
       if (options.webDistPath && (request.method === 'GET' || request.method === 'HEAD')) {
         const root = resolve(options.webDistPath);
         let file = resolve(root, `.${path}`);
@@ -98,7 +100,7 @@ export async function createApplication(options: {
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.status === 429) response.setHeader('Retry-After', '900');
-        json(response, error.status, { error: { code: error.code, message: error.message } }); return;
+        json(response, error.status, { error: { code: error.code, message: error.message, currentVersions: error.currentVersions } }); return;
       }
       if (error instanceof URIError) {
         json(response, 400, { error: { code: 'INVALID_INPUT', message: 'Invalid request path.' } });
@@ -111,7 +113,11 @@ export async function createApplication(options: {
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.on('listening', () => {
-    worker = setInterval(() => { try { reliability.tick(); replacements.refresh(); } catch (error) { console.error('Check-in scheduler failed:', error instanceof Error ? error.message : 'Unknown error'); } }, options.schedulerIntervalMs ?? 500);
+    worker = setInterval(() => { try {
+      const day = indiaDate(clock.read().nowAt);
+      if (poolDay !== day) { seedBookableAvailability(db); seedReplacementPool(db, clock); poolDay = day; }
+      reliability.tick(); replacements.refresh();
+    } catch (error) { console.error('Check-in scheduler failed:', error instanceof Error ? error.message : 'Unknown error'); } }, options.schedulerIntervalMs ?? 500);
     worker.unref();
   });
   const stopScheduler = () => { if (worker) clearInterval(worker); live.close(); };

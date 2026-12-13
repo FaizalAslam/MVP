@@ -6,10 +6,13 @@ import type { createAuthService } from '../auth/service.ts';
 /** Streams carry invalidations only. Reconnect always requests an authoritative snapshot. */
 export function createLiveUpdates(db: DatabaseSync, auth: ReturnType<typeof createAuthService>) {
   const clients = new Set<{ user: SessionUser; response: ServerResponse; valid: () => boolean }>();
+  const scenario = () => db.prepare('SELECT generation,pause_updates FROM demo_scenarios').get()!;
   function connect(request: IncomingMessage, response: ServerResponse) {
     const session = auth.requireSession(request);
     response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-    response.write('retry: 3000\nevent: snapshot\ndata: {}\n\n');
+    const initial = scenario();
+    if (initial.pause_updates) { response.end('retry: 2000\n\n'); return; }
+    response.write(`retry: 3000\nevent: snapshot\ndata: ${initial.generation}\n\n`);
     const client = { user: session.user, response, valid: () => auth.read(request)?.user.id === session.user.id };
     clients.add(client);
     let last = '';
@@ -18,6 +21,9 @@ export function createLiveUpdates(db: DatabaseSync, auth: ReturnType<typeof crea
     const changes = setInterval(() => {
       try {
         if (!client.valid()) { response.end(); return; }
+        const state = scenario();
+        if (state.generation !== initial.generation) { response.end('event: reset\ndata: {}\n\n'); return; }
+        if (state.pause_updates) { response.end(); return; }
         const user = client.user;
         const events = db.prepare(`SELECT COALESCE(MAX(e.rowid),0) AS latest FROM domain_events e
           JOIN bookings b ON b.id = e.booking_id WHERE ${user.role === 'customer' ? 'b.customer_id = ?'
@@ -42,6 +48,7 @@ export function createLiveUpdates(db: DatabaseSync, auth: ReturnType<typeof crea
     response.on('close', () => { clearInterval(heartbeat); clearInterval(changes); clients.delete(client); });
   }
   function publish(bookingId: string) {
+    if (scenario().pause_updates) return;
     const owner = db.prepare('SELECT customer_id FROM bookings WHERE id = ?').get(bookingId);
     const providers = new Set(db.prepare('SELECT provider_id FROM assignments WHERE booking_id = ?').all(bookingId).map((row) => String(row.provider_id)));
     for (const client of clients) {

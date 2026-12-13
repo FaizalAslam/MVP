@@ -31,7 +31,7 @@
     "smoke:dev": "node scripts/smoke-dev.mjs",
     "typecheck": "node scripts/typecheck.mjs",
     "pretest": "node node_modules/typescript/bin/tsc -p packages/contracts/tsconfig.json",
-    "test": "node --test tests/integration/*.test.ts",
+    "test": "node --test tests/unit/*.test.ts tests/integration/*.test.ts",
     "pretest:e2e": "npm run build",
     "test:e2e": "node scripts/e2e.mjs",
     "db:migrate": "node --env-file-if-exists=.env apps/api/src/db/cli.ts migrate",

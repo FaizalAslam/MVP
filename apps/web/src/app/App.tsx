@@ -9,11 +9,11 @@ import { DemoPanel } from '../demo/DemoPanel';
 import '../styles/reliability.css';
 
 function AppShell() {
-  const { user } = useSession();
+  const { user, demoEnabled } = useSession();
   return <div className={`app-shell${user?.role === 'customer' ? ' customer-shell' : ''}`}>
     <a href="#main" className="skip-link">Skip to content</a><UcHeader />
     {user && <div className="reliability-toolbar"><SharedClockStatus /><NotificationInbox /></div>}
-    {window.location.pathname === '/demo' ? <DemoPanel /> : <Router key={user?.id ?? 'guest'} />}
+    {window.location.pathname === '/demo' && demoEnabled ? <DemoPanel /> : <Router key={user?.id ?? 'guest'} />}
     <footer className="site-footer"><p>Graduation project prototype. No real payments, calls or home services.</p></footer>
     {user?.role === 'customer' && <CustomerNav mobile />}
   </div>;

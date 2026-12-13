@@ -30,12 +30,12 @@ export interface ServiceSummary {
 
 export interface HealthResponse {
   status: 'ok';
-  phase: 6;
+  phase: 7;
   database: { status: 'ready'; schemaVersion: number };
 }
 
 export interface FoundationResponse {
-  phase: 6;
+  phase: 7;
   timeZone: 'Asia/Kolkata';
   policy: typeof APPOINTMENT_POLICY;
   services: ServiceSummary[];
@@ -50,6 +50,7 @@ export interface SessionUser {
   providerId: string | null;
 }
 export interface SessionResponse {
+  demoEnabled?: boolean;
   user: SessionUser | null;
   csrfToken: string | null;
 }
@@ -123,6 +124,7 @@ export interface BookingDetail extends BookingSummary {
   serviceCompletedAt: string | null;
   scheduleHistory: { revision: number; startAt: string; endAt: string; reason: string }[];
   decisions: { type: string; assignmentId: string | null; scheduleRevision: number; etaRevision: number | null; createdAt: string }[];
+  originalProfessional: { id: string; name: string } | null;
   supportRequests: { id: string; channel: 'human_chat' | 'human_callback'; state: 'requested' | 'queued' | 'connected' | 'callback_requested' | 'closed' | 'failed'; simulated: true; createdAt: string }[];
 }
 export interface AlternativesResponse {
@@ -132,7 +134,7 @@ export interface AlternativesResponse {
 }
 
 export interface ApiErrorResponse {
-  error: { code: string; message: string };
+  error: { code: string; message: string; currentVersions?: Record<string, string | number | null> };
 }
 export type { SharedClock, InboxItem, CheckInState, DemoState } from './reliability.js';
 export type { ReplacementOfferView, RecoverySnapshot } from './replacements.js';

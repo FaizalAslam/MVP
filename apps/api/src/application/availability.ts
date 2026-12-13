@@ -35,13 +35,14 @@ export function availability(db: DatabaseSync, serviceId: string, areaId: string
   const area = cat.areas.find((item) => item.id === areaId);
   if (!service || !area) throw new ApiError(400, 'UNSUPPORTED_SERVICE_AREA', 'Choose a supported service and area.');
   if (options.durationMinutes) service.durationMinutes = options.durationMinutes;
+  if (db.prepare('SELECT no_slots FROM demo_scenarios').get()?.no_slots) return { service, area, nowAt: cat.nowAt, date, timeZone: 'Asia/Kolkata', slots: [] };
   const start = Date.parse(`${date}T00:00:00+05:30`);
   const end = start + 86400_000;
   const blocks = db.prepare(`SELECT av.*, p.name, COALESCE((SELECT travel_minutes FROM replacement_provider_settings WHERE provider_id = p.id),0) AS travelMinutes FROM provider_availability av
     JOIN providers p ON p.id = av.provider_id
     JOIN provider_services ps ON ps.provider_id = p.id AND ps.service_id = ?
     JOIN provider_service_areas pa ON pa.provider_id = p.id AND pa.service_area_id = ?
-    WHERE ${options.includeDemoActors ? '1 = 1' : 'p.user_id IS NOT NULL'} AND NOT EXISTS (SELECT 1 FROM replacement_provider_settings disabled WHERE disabled.provider_id = p.id AND disabled.enabled = 0) AND av.starts_at < ? AND av.ends_at > ? ORDER BY av.starts_at, av.id`)
+    WHERE ${options.includeDemoActors ? '1 = 1' : 'p.user_id IS NOT NULL'} AND NOT EXISTS (SELECT 1 FROM replacement_provider_settings disabled WHERE disabled.provider_id = p.id AND (disabled.enabled = 0 OR disabled.scenario IN ('busy','out_of_area'))) AND av.starts_at < ? AND av.ends_at > ? ORDER BY av.starts_at, av.id`)
     .all(serviceId, areaId, new Date(end).toISOString(), new Date(start).toISOString());
   const slots: AvailabilityResponse['slots'] = [];
   const seen = new Set<string>();
@@ -75,7 +76,7 @@ export function resolveSlot(db: DatabaseSync, input: { serviceId: string; servic
   const result = availability(db, input.serviceId, input.serviceAreaId, input.date, options);
   const slot = result.slots.find((candidate) => candidate.id === input.slotId);
   if (!slot) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'That appointment is no longer available. Choose another time.');
-  if (slot.version !== input.slotVersion) throw new ApiError(409, 'SLOT_CHANGED', 'Availability changed. Review the available times and choose again.');
+  if (slot.version !== input.slotVersion) throw new ApiError(409, 'SLOT_CHANGED', 'Availability changed. Review the available times and choose again.', { slot: slot.version });
   const blocks = db.prepare(`SELECT av.* FROM provider_availability av JOIN providers p ON p.id = av.provider_id
     JOIN provider_services ps ON ps.provider_id = p.id AND ps.service_id = ?
     JOIN provider_service_areas pa ON pa.provider_id = p.id AND pa.service_area_id = ?

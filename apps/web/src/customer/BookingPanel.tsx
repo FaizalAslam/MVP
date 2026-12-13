@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AvailabilityResponse, AvailableSlot, BookingDetail, CatalogueResponse } from '../../../../packages/contracts/dist/index.js';
 import { api, ClientError } from '../api/client';
 import { useResource } from '../api/useResource';
@@ -26,8 +26,16 @@ function BookingForm({ catalogue, refreshCatalogue }: { catalogue: CatalogueResp
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<{ payload: string; key: string } | null>(null);
+  const dirty = useRef(false);
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (dirty.current) { event.preventDefault(); event.returnValue = true; }
+    };
+    window.addEventListener('beforeunload', leave);
+    return () => window.removeEventListener('beforeunload', leave);
+  }, []);
   if (!service) return <p role="alert">AC service is unavailable. Please try again later.</p>;
-  return <form className="booking-form" onSubmit={async (event) => {
+  return <form className="booking-form" onChange={() => { dirty.current = true; }} onSubmit={async (event) => {
     event.preventDefault(); if (pending || !selected) return;
     const form = new FormData(event.currentTarget);
     const body = { serviceId: service.id, serviceAreaId: areaId, date, slotId: selected.id, slotVersion: selected.version, quoteVersion: service.quoteVersion,
@@ -37,6 +45,7 @@ function BookingForm({ catalogue, refreshCatalogue }: { catalogue: CatalogueResp
     setPending(true); setError(null);
     try {
       const booking = await api<BookingDetail>('/api/bookings', { method: 'POST', body, csrf: csrfToken, idempotencyKey: attempt.current.key });
+      dirty.current = false;
       window.location.assign(`/bookings/${encodeURIComponent(booking.id)}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not create your booking. Try again.');

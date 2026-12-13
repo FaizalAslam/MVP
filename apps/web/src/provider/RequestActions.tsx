@@ -12,7 +12,7 @@ export function RequestActions({ booking, onChanged }: { booking: BookingSummary
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<{ payload: string; key: string } | null>(null);
   const assignment = booking.assignment;
-  if (!assignment || assignment.state !== 'offered' || booking.activeAssignmentId !== assignment.id || booking.lifecycle !== 'pending_provider') return null;
+  if (!assignment || assignment.state !== 'offered' || booking.activeAssignmentId !== assignment.id || !['pending_provider','needs_recovery'].includes(booking.lifecycle)) return null;
   async function respond(action: 'accept' | 'decline', reasonCode?: string, reason?: string) {
     if (pending || !assignment) return;
     const body = { expectedVersion: booking.version, assignmentId: assignment.id, assignmentVersion: assignment.version,

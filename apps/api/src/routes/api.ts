@@ -2,6 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { APPOINTMENT_POLICY } from '../../../../packages/contracts/dist/index.js';
 import type { FoundationResponse, HealthResponse, ServiceSummary } from '../../../../packages/contracts/dist/index.js';
+import { idempotent } from '../application/idempotency.ts';
+import { clockNow } from '../application/clock.ts';
+import { transaction } from '../db/connection.ts';
 import { ApiError } from '../application/errors.ts';
 import { createAuthService, validateName } from '../auth/service.ts';
 import { schemaVersion } from '../db/migrate.ts';
@@ -15,11 +18,11 @@ function method(request: IncomingMessage, expected: string) {
   if (request.method !== expected) throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'This action is not available.');
 }
 
-export function createApiRoutes(db: DatabaseSync, auth: ReturnType<typeof createAuthService>, live: ReturnType<typeof createLiveUpdates>) {
+export function createApiRoutes(db: DatabaseSync, auth: ReturnType<typeof createAuthService>, live: ReturnType<typeof createLiveUpdates>, demoEnabled = false) {
   return async (request: IncomingMessage, response: ServerResponse, path: string) => {
     if (path === '/api/health') {
       method(request, 'GET');
-      const health: HealthResponse = { status: 'ok', phase: 6, database: { status: 'ready', schemaVersion: schemaVersion(db) } };
+      const health: HealthResponse = { status: 'ok', phase: 7, database: { status: 'ready', schemaVersion: schemaVersion(db) } };
       json(response, 200, health); return;
     }
     if (path === '/api/services') {
@@ -39,7 +42,7 @@ export function createApiRoutes(db: DatabaseSync, auth: ReturnType<typeof create
       const services = db.prepare(`SELECT id, name, duration_minutes AS durationMinutes,
         price_minor AS priceMinor, currency FROM services ORDER BY id`).all() as unknown as ServiceSummary[];
       const foundation: FoundationResponse = {
-        phase: 6, timeZone: 'Asia/Kolkata', policy: APPOINTMENT_POLICY, services,
+        phase: 7, timeZone: 'Asia/Kolkata', policy: APPOINTMENT_POLICY, services,
         capabilities: { authentication: true, booking: true, externalCalls: false },
       };
       json(response, 200, foundation); return;
@@ -47,7 +50,7 @@ export function createApiRoutes(db: DatabaseSync, auth: ReturnType<typeof create
     if (path === '/api/auth/session') {
       method(request, 'GET');
       const session = auth.read(request);
-      json(response, 200, { user: session?.user ?? null, csrfToken: session?.csrfToken ?? null }); return;
+      json(response, 200, { demoEnabled, user: session?.user ?? null, csrfToken: session?.csrfToken ?? null }); return;
     }
     if (path === '/api/auth/login' || path === '/api/auth/customer/signup') {
       method(request, 'POST'); auth.checkMutation(request);
@@ -67,8 +70,13 @@ export function createApiRoutes(db: DatabaseSync, auth: ReturnType<typeof create
         const body = await readJson(request);
         if (Object.keys(body).some((key) => key !== 'name')) throw new ApiError(400, 'INVALID_INPUT', 'Only your name can be edited here.');
         const name = validateName(body.name);
-        db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(name, session.user.id);
-        json(response, 200, getProfile(db, { ...session.user, displayName: name })); return;
+        const save = () => {
+          db.prepare('UPDATE users SET display_name = ? WHERE id = ?').run(name, session.user.id);
+          return getProfile(db, { ...session.user, displayName: name });
+        };
+        const key = request.headers['idempotency-key'];
+        const profile = transaction(db, () => key === undefined ? save() : idempotent(db, session.user.id, 'profile', { name, idempotencyKey: key }, clockNow(db), save));
+        json(response, 200, profile); return;
       }
       method(request, 'GET'); json(response, 200, getProfile(db, session.user)); return;
     }

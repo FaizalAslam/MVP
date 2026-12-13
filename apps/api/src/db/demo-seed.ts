@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { indiaDate } from '../application/clock.ts';
 import { hashPassword } from '../auth/passwords.ts';
 import { transaction } from './connection.ts';
 
@@ -32,39 +34,55 @@ export async function seedDemoData(db: DatabaseSync, passwords: { customer: stri
       db.prepare('INSERT INTO provider_services VALUES (?, ?) ON CONFLICT DO NOTHING').run(id ?? '', 'ac-service');
       db.prepare('INSERT INTO provider_service_areas VALUES (?, ?) ON CONFLICT DO NOTHING').run(id ?? '', 'saket-demo');
     }
-    const samples = [
-      { id: 'demo-completed-1', minute: -21 * 1440, lifecycle: 'completed', state: 'completed' },
-      { id: 'demo-completed-2', minute: -14 * 1440, lifecycle: 'completed', state: 'completed' },
-      { id: 'demo-completed-3', minute: -7 * 1440, lifecycle: 'completed', state: 'completed' },
-      { id: 'demo-cancelled', minute: -3 * 1440, lifecycle: 'cancelled_by_customer', state: 'cancelled_by_provider' },
-      { id: 'demo-upcoming', minute: 120, lifecycle: 'confirmed', state: 'accepted' },
-      { id: 'demo-request', minute: 300, lifecycle: 'pending_provider', state: 'offered' },
-    ];
-    for (const sample of samples) {
-      const start = at(sample.minute);
-      const end = at(sample.minute + 60);
-      const assignmentId = `${sample.id}-assignment`;
-      const reason = sample.state === 'cancelled_by_provider' ? 'The professional was unavailable due to a transport disruption.' : null;
-      const active = sample.state === 'accepted' || sample.state === 'offered';
-      db.prepare(`INSERT INTO bookings(id,customer_id,service_id,address_snapshot,service_area_id,
-        scheduled_start_at,scheduled_end_at,lifecycle,price_minor,currency,created_at)
-        VALUES (?, ?, 'ac-service', ?, 'saket-demo', ?, ?, ?, 59900, 'INR', ?)`)
-        .run(sample.id, demoAccounts.customer.id, JSON.stringify({ line1: 'H37, Block H, Saket', city: 'New Delhi', postalCode: '110017' }), start, end, sample.lifecycle, at(sample.minute - 1440));
-      db.prepare(`INSERT INTO booking_schedule_history VALUES (?, 1, ?, ?, 'demo_fixture', ?, ?)`)
-        .run(sample.id, start, end, demoAccounts.customer.id, at(sample.minute - 1440));
-      db.prepare(`INSERT INTO assignments(id,booking_id,provider_id,schedule_revision,state,offered_at,
-        accepted_at,ended_at,end_reason_code,customer_visible_reason)
-        VALUES (?, ?, 'primary-professional', 1, ?, ?, ?, ?, ?, ?)`)
-        .run(assignmentId, sample.id, sample.state, at(sample.minute - 1440), sample.state === 'offered' ? null : at(sample.minute - 1400), active ? null : end, reason ? 'transport_disruption' : null, reason);
-      if (active) {
-        db.prepare('UPDATE bookings SET active_assignment_id = ? WHERE id = ?').run(assignmentId, sample.id);
-        db.prepare('INSERT INTO reservations VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(`${sample.id}-reservation`, sample.id, assignmentId, 'primary-professional', start, end, 'active');
-      }
-      const message = reason ?? (sample.lifecycle === 'completed' ? 'Service completed.' : 'Sample appointment created for the local demo.');
-      db.prepare(`INSERT INTO domain_events VALUES (?, ?, 1, 'system', NULL, NULL, ?, ?, ?)`)
-        .run(`${sample.id}-event`, sample.id, sample.lifecycle === 'completed' ? 'service_completed' : reason ? 'provider_cancelled' : 'demo_booking_created', active ? at(0) : end, JSON.stringify({ message }));
-    }
+    // Keep the example inside working hours even on an evening install.
+    const day = indiaDate(at(0));
+    const earliest = Math.ceil((now + 120 * 60_000) / 1800_000) * 1800_000;
+    const latest = Date.parse(`${day}T15:00:00+05:30`);
+    const start = earliest > latest ? latest + 19 * 3600_000 : Math.max(earliest, latest - 5 * 3600_000);
+    seedAppointments(db, now, start);
     db.prepare('INSERT INTO seed_runs VALUES (?, ?)').run('phase-2-demo-v1', at(0));
   });
+}
+
+/** Caller owns the transaction. Reset keeps logins but rotates assignment IDs and versions. */
+export function seedAppointments(db: DatabaseSync, now: number, upcoming: number, version = 1) {
+  const at = (deltaMinutes: number) => new Date(now + deltaMinutes * 60_000).toISOString();
+  const offset = (upcoming - now) / 60_000;
+  const samples = [
+    { id: 'demo-completed-1', minute: -21 * 1440, lifecycle: 'completed', state: 'completed' },
+    { id: 'demo-completed-2', minute: -14 * 1440, lifecycle: 'completed', state: 'completed' },
+    { id: 'demo-completed-3', minute: -7 * 1440, lifecycle: 'completed', state: 'completed' },
+    { id: 'demo-cancelled', minute: -3 * 1440, lifecycle: 'cancelled_by_customer', state: 'cancelled_by_provider' },
+    { id: 'demo-upcoming', minute: offset, lifecycle: 'confirmed', state: 'accepted' },
+    { id: 'demo-request', minute: offset + 180, lifecycle: 'pending_provider', state: 'offered' },
+  ];
+  for (const sample of samples) {
+    const start = at(sample.minute);
+    const end = at(sample.minute + 60);
+    const assignmentId = version > 1 ? randomUUID() : `${sample.id}-assignment`;
+    const reason = sample.state === 'cancelled_by_provider' ? 'The professional was unavailable due to a transport disruption.' : null;
+    const active = sample.state === 'accepted' || sample.state === 'offered';
+    db.prepare(`INSERT INTO bookings(id,customer_id,service_id,address_snapshot,service_area_id,
+      scheduled_start_at,scheduled_end_at,lifecycle,price_minor,currency,created_at)
+      VALUES (?, ?, 'ac-service', ?, 'saket-demo', ?, ?, ?, 59900, 'INR', ?)`)
+      .run(sample.id, demoAccounts.customer.id, JSON.stringify({ line1: 'H37, Block H, Saket', city: 'New Delhi', postalCode: '110017' }), start, end, sample.lifecycle, at(sample.minute - 1440));
+    db.prepare('UPDATE bookings SET version = ? WHERE id = ?').run(version, sample.id);
+    db.prepare(`INSERT INTO booking_schedule_history VALUES (?, 1, ?, ?, 'demo_fixture', ?, ?)`)
+      .run(sample.id, start, end, demoAccounts.customer.id, at(sample.minute - 1440));
+    db.prepare(`INSERT INTO assignments(id,booking_id,provider_id,schedule_revision,state,offered_at,
+      accepted_at,ended_at,end_reason_code,customer_visible_reason)
+      VALUES (?, ?, 'primary-professional', 1, ?, ?, ?, ?, ?, ?)`)
+      .run(assignmentId, sample.id, sample.state, at(sample.minute - 1440), sample.state === 'offered' ? null : at(sample.minute - 1400), active ? null : end, reason ? 'transport_disruption' : null, reason);
+    if (active) {
+      db.prepare('UPDATE bookings SET active_assignment_id = ? WHERE id = ?').run(assignmentId, sample.id);
+      db.prepare('INSERT INTO reservations VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(`${sample.id}-reservation`, sample.id, assignmentId, 'primary-professional', start, end, 'active');
+    }
+    const message = reason ?? (sample.lifecycle === 'completed' ? 'Service completed.' : 'Sample appointment created for the local demo.');
+    db.prepare(`INSERT INTO domain_events VALUES (?, ?, 1, 'system', NULL, NULL, ?, ?, ?)`)
+      .run(`${sample.id}-event`, sample.id, sample.lifecycle === 'completed' ? 'service_completed' : reason ? 'provider_cancelled' : 'demo_booking_created', active ? at(0) : end, JSON.stringify({ message }));
+  }
+  if (version > 1) {
+    db.prepare("UPDATE domain_events SET aggregate_version = ? WHERE booking_id IN (SELECT id FROM bookings WHERE customer_id = 'demo-customer')").run(version);
+  }
 }

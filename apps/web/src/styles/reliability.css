@@ -28,3 +28,22 @@
 .demo-page .checkbox-label { display:flex; align-items:center; gap:10px; min-height:44px; }
 .demo-page .checkbox-label input { width:20px; height:20px; min-height:20px; margin:0; }
 @media (max-width:600px) { .reliability-toolbar { padding:12px 16px; } .reliability-card { padding:18px; } .reliability-dialog { padding:20px; } .demo-page { padding:24px 16px; } }
+.demo-page .reliability-card { grid-template-columns: minmax(0,1fr); }
+.demo-page select, .demo-page input, .demo-page label { min-width:0; max-width:100%; }
+.demo-page .button { min-height:44px; white-space:normal; }
+.demo-page .inline-actions { flex-wrap:wrap; }
+.demo-page .operator-error { position:sticky; top:8px; z-index:2; background:#fff2ef; padding:12px; border-radius:8px; }
+.scenario-nav,.scenario-switches { display:flex; gap:4px 20px; flex-wrap:wrap; }
+.scenario-nav a { display:flex; align-items:center; min-height:44px; font-weight:600; color:var(--on-primary-container); }
+.scenario-nav a:hover { text-decoration:underline; }
+.scenario-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); gap:16px; }
+.scenario-fields label, .operator-response label { display:grid; gap:6px; font-weight:600; }
+.demo-audit { list-style:none; margin:0; padding:0; max-height:30rem; overflow-y:auto; }
+.demo-audit li { display:grid; gap:4px; border-top:1px solid var(--divider); padding:14px 8px 14px 0; }
+.demo-audit strong::first-letter { text-transform:uppercase; }
+.demo-audit small,.demo-audit span { color:var(--muted); font-size:13px; }
+.demo-page [id] { scroll-margin-top:16px; }
+.support-appointments { display:grid; gap:10px; margin-top:16px; }
+.support-appointments a { overflow-wrap:anywhere; }
+.reliability-dialog .button.danger { margin-top:16px; }
+.scenario-switches input, .restore-professional input { accent-color:var(--primary); }

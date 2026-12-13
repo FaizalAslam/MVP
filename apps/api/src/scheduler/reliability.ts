@@ -5,6 +5,7 @@ import type { CheckInState, InboxItem, SessionUser } from '../../../../packages/
 import { ApiError } from '../application/errors.ts';
 import { idempotent } from '../application/idempotency.ts';
 import { transaction } from '../db/connection.ts';
+import { simulatedCalls, type CallService } from './calls.ts';
 import type { Clock } from './clock.ts';
 
 const minute = 60_000;
@@ -23,7 +24,7 @@ interface Cycle {
   lifecycle: string; booking_version: number; customer_id: string; provider_id: string;
   assignment_version: number; assignment_state: string; check_in_response_at: string | null;
   eta_at: string | null; eta_revision: number; booking_schedule_revision: number;
-  professional_name: string;
+  professional_name: string; replacement_actor: number;
 }
 interface Call {
   id: string; cycle_id: string; sequence: number; scheduled_at: string;
@@ -32,11 +33,11 @@ interface Call {
 const cycleQuery = `SELECT c.*, b.scheduled_start_at, b.active_assignment_id, b.lifecycle,
   b.version AS booking_version, b.customer_id, b.schedule_revision AS booking_schedule_revision,
   a.provider_id, a.version AS assignment_version, a.state AS assignment_state,
-  a.check_in_response_at, a.eta_at, a.eta_revision, p.name AS professional_name
+  a.check_in_response_at, a.eta_at, a.eta_revision, p.name AS professional_name, (p.demo_only = 1 AND p.user_id IS NULL) AS replacement_actor
   FROM check_in_cycles c JOIN bookings b ON b.id = c.booking_id
   JOIN assignments a ON a.id = c.assignment_id JOIN providers p ON p.id = a.provider_id`;
 
-export function createReliabilityService(db: DatabaseSync, clock: Clock) {
+export function createReliabilityService(db: DatabaseSync, clock: Clock, calls: CallService = simulatedCalls(db)) {
   const cycle = (id: string) => db.prepare(`${cycleQuery} WHERE c.id = ?`).get(id) as unknown as Cycle;
   const current = (c: Cycle) => c.active_assignment_id === c.assignment_id && c.schedule_revision === c.booking_schedule_revision &&
     ['offered', 'accepted'].includes(c.assignment_state) && ['pending_provider', 'confirmed', 'needs_recovery'].includes(c.lifecycle);
@@ -161,7 +162,8 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
         const previous = sequence > 1 ? db.prepare('SELECT outcome FROM call_attempts WHERE cycle_id = ? AND sequence = ?').get(c.id, sequence - 1) : null;
         if (sequence > 1 && previous?.outcome !== 'unanswered') continue;
         if (call.outcome === 'scheduled') {
-          db.prepare("UPDATE call_attempts SET outcome = 'ringing', started_at = ? WHERE id = ?").run(nowAt, call.id);
+          const planned = calls.start(call);
+          db.prepare("UPDATE call_attempts SET outcome = 'ringing', started_at = ?, planned_outcome = ? WHERE id = ?").run(nowAt, planned, call.id);
           event(c, 'simulated_call_started', `Simulated human call ${sequence} is ringing. No real call was placed.`, 'provider', nowAt,
             { sequence, simulated: true, scheduledAt: call.scheduled_at, late: now > Date.parse(call.scheduled_at) + 1000 });
         }
@@ -205,7 +207,7 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
   function stateOf(c: Cycle): CheckInState {
     return { bookingId: c.booking_id, bookingVersion: c.booking_version, assignmentId: c.assignment_id,
       assignmentVersion: c.assignment_version, scheduleRevision: c.schedule_revision, startAt: c.scheduled_start_at,
-      etaAt: c.eta_at, etaRevision: c.eta_revision, professionalName: c.professional_name, assignmentState: c.assignment_state,
+      etaAt: c.eta_at, etaRevision: c.eta_revision, professionalName: c.professional_name, assignmentState: c.assignment_state, replacementActor: !!c.replacement_actor,
       status: c.status, required: unresolved(c) && clock.now() >= Date.parse(c.required_at),
       responseAt: c.responded_at, followUpRequired: !!c.follow_up_required,
       etaConsentAccepted: !!db.prepare("SELECT id FROM customer_decisions WHERE booking_id = ? AND assignment_id = ? AND schedule_revision = ? AND eta_revision = ? AND type = 'wait_for_eta' LIMIT 1").get(c.booking_id, c.assignment_id, c.schedule_revision, c.eta_revision),
@@ -213,7 +215,7 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
       clock: clock.read(), stages: db.prepare('SELECT stage,due_at AS dueAt,state,executed_at AS executedAt FROM scheduled_jobs WHERE cycle_id = ? ORDER BY due_at,rowid').all(c.id) as unknown as CheckInState['stages'],
       calls: (db.prepare('SELECT * FROM call_attempts WHERE cycle_id = ? ORDER BY sequence').all(c.id) as unknown as Call[]).map((call) => ({
         id: call.id, sequence: call.sequence, scheduledAt: call.scheduled_at, startedAt: call.started_at, endedAt: call.ended_at,
-        outcome: call.outcome as CheckInState['calls'][number]['outcome'], simulated: true, stale: !!call.stale,
+        plannedOutcome: call.planned_outcome, outcome: call.outcome as CheckInState['calls'][number]['outcome'], simulated: true, stale: !!call.stale,
       })),
     };
   }
@@ -222,8 +224,9 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
     return (db.prepare(`${cycleQuery} WHERE a.provider_id = ? AND c.assignment_id = b.active_assignment_id AND c.schedule_revision = b.schedule_revision AND c.status != 'closed'`).all(user.providerId ?? '') as unknown as Cycle[]).map(stateOf);
   }
   function versionCheck(c: Cycle, body: Record<string, unknown>) {
-    if (body.expectedBookingVersion !== c.booking_version || body.expectedAssignmentVersion !== c.assignment_version) throw new ApiError(409, 'VERSION_CONFLICT', 'This appointment changed. Refresh before responding.');
-    if (!current(c)) throw new ApiError(409, 'ASSIGNMENT_CHANGED', 'This assignment is no longer current.');
+    const versions = { booking: c.booking_version, assignment: c.assignment_version, schedule: c.booking_schedule_revision, eta: c.eta_revision };
+    if (!current(c) || c.status === 'closed') throw new ApiError(409, 'ASSIGNMENT_CHANGED', 'This assignment changed or is no longer awaiting check-in.', versions);
+    if (body.expectedBookingVersion !== c.booking_version || body.expectedAssignmentVersion !== c.assignment_version) throw new ApiError(409, 'VERSION_CONFLICT', 'This appointment changed. Refresh before responding.', versions);
   }
   function respond(user: SessionUser | null, assignmentId: string, body: Record<string, unknown>, operator = false) {
     return transaction(db, () => idempotent(db, operator ? 'demo-operator' : user!.id, `check-in:${assignmentId}`, body, clock.read().nowAt, () => {
@@ -231,6 +234,7 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
       if (!c || (!operator && (user?.role !== 'professional' || c.provider_id !== user.providerId))) throw new ApiError(404, 'NOT_FOUND', 'Assignment not found.');
       versionCheck(c, body);
       if (c.assignment_state !== 'accepted') throw new ApiError(409, 'REQUEST_NOT_ACCEPTED', 'Accept this request before confirming arrival.');
+      if (operator && !c.replacement_actor && !c.follow_up_required) throw new ApiError(409, 'INVALID_INPUT', 'Use the professional portal unless simulated call follow-up is required.');
       if (operator && (typeof body.operatorReason !== 'string' || body.operatorReason.trim().length < 5 || body.operatorReason.length > 300)) throw new ApiError(400, 'REASON_REQUIRED', 'Record why you are responding on the professional’s behalf.');
       const nowAt = clock.read().nowAt;
       const cancellation = body.response === 'cannot_attend';
@@ -244,7 +248,7 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
       } else if (!cancellation) throw new ApiError(400, 'INVALID_INPUT', 'Choose on time, delayed, or cannot attend.');
       if (cancellation) {
         const reasons: Record<string, string> = { equipment_issue: 'The professional cannot attend because of an equipment issue.', transport_disruption: 'The professional cannot attend because of a transport disruption.', previous_service_overran: 'The professional cannot attend because the previous service overran.', transport: 'The professional cannot attend because of a transport disruption.', emergency: 'The professional cannot attend because of an unexpected personal emergency.', overrun: 'The professional cannot attend because the previous service overran.', other: 'The professional cannot attend because of an unexpected scheduling issue.' };
-        if (typeof body.reasonCode !== 'string' || !reasons[body.reasonCode]) throw new ApiError(400, 'REASON_REQUIRED', 'Select a cancellation reason.');
+        if (typeof body.reasonCode !== 'string' || !Object.hasOwn(reasons, body.reasonCode)) throw new ApiError(400, 'REASON_REQUIRED', 'Select a cancellation reason.');
         if (body.reasonCode === 'other' && (typeof body.explanation !== 'string' || body.explanation.trim().length < 5 || body.explanation.length > 300)) throw new ApiError(400, 'REASON_REQUIRED', 'Explain the cancellation for the audit record. Do not include private contact or health information.');
         // Customer sees a safe category explanation; private operator notes stay out of the inbox.
         db.prepare("UPDATE assignments SET state = 'cancelled_by_provider', ended_at = ?, end_reason_code = ?, customer_visible_reason = ?, version = version + 1 WHERE id = ?")
@@ -255,6 +259,16 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
         closeSearch(c, 'cancelled');
         event(c, 'provider_cancelled', reasons[body.reasonCode]!, 'both', nowAt, { reasonCode: body.reasonCode, explanation: body.explanation ?? null }, operator ? 'demo_operator' : 'professional', operator ? 'local-demo-operator' : user!.id);
       } else {
+        // Keep the full service duration and travel buffers reserved at the revised ETA.
+        const reservation = db.prepare(`SELECT r.*, b.scheduled_end_at FROM reservations r JOIN bookings b ON b.id = r.booking_id
+          WHERE r.assignment_id = ? AND r.status = 'active'`).get(assignmentId);
+        if (!reservation) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'This assignment no longer has a reservation.');
+        const duration = Date.parse(String(reservation.scheduled_end_at)) - Date.parse(c.scheduled_start_at);
+        const buffer = Math.max(0, (Date.parse(String(reservation.ends_at)) - Date.parse(String(reservation.starts_at)) - duration) / 2);
+        const from = iso(Date.parse(eta) - buffer), to = iso(Date.parse(eta) + duration + buffer);
+        if (db.prepare("SELECT 1 FROM reservations WHERE provider_id = ? AND status = 'active' AND id != ? AND starts_at < ? AND ends_at > ?")
+          .get(c.provider_id, reservation.id!, to, from)) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'This arrival overlaps another appointment. Choose another ETA or report that you cannot attend.');
+        db.prepare('UPDATE reservations SET starts_at = ?, ends_at = ? WHERE id = ?').run(from, to, reservation.id!);
         db.prepare('UPDATE assignments SET eta_at = ?, eta_revision = eta_revision + 1, check_in_response_at = ?, version = version + 1 WHERE id = ?').run(eta, nowAt, assignmentId);
         db.prepare('UPDATE check_in_cycles SET status = ?, responded_at = ?, follow_up_required = 0 WHERE id = ?').run(body.response === 'delayed' ? 'delayed' : 'on_time', nowAt, c.id);
         if (body.response === 'on_time') { closeSearch(c, 'cancelled'); db.prepare("UPDATE bookings SET lifecycle = 'confirmed' WHERE id = ?").run(c.booking_id); }
@@ -300,7 +314,7 @@ export function createReliabilityService(db: DatabaseSync, clock: Clock) {
       return { ok: true };
     }));
   }
-  return { tick, tickInTransaction, getState, stateOf, providerStates, respond, inbox, readNotification, overrideCall,
+  return { tick, tickInTransaction, ensureCycles, deliver, getState, stateOf, providerStates, respond, inbox, readNotification, overrideCall,
     demoStates: () => (db.prepare(`${cycleQuery} WHERE c.assignment_id = b.active_assignment_id AND c.schedule_revision = b.schedule_revision`).all() as unknown as Cycle[]).map(stateOf) };
 }
 export type ReliabilityService = ReturnType<typeof createReliabilityService>;

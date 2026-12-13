@@ -9,7 +9,7 @@ server.on('error', (error) => {
   process.exitCode = 1;
 });
 server.listen(config.port, config.host, () => {
-  console.log(`UC API ready at http://${config.host}:${config.port} (shared SQLite, Phase 6)`);
+  console.log(`UC API ready at http://${config.host}:${config.port} (shared SQLite, Phase 7)`);
 });
 let closing = false;
 function shutdown() {

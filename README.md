@@ -2,15 +2,7 @@
 
 Working directory: MVP. Product requirements: PRD.md v2. Build plan: IMPLEMENTATION.md v2.
 
-Phase 2 adds customer signup/login, the single professional login, persistent server sessions, ownership-protected reads, profile-name editing and the uploaded customer/provider layouts. Concurrent later-phase work is also being integrated; see PHASE_2.md for the scope and verification of this milestone.
-
-Phase 5 adds eligible replacement offers after three unanswered calls, an atomic switch to one winning provider, and versioned customer ETA consent. It uses the shared Phase 4 scheduler and integrates with the customer recovery screens. See PHASE_5.md for the rules, demonstration steps and verification evidence.
-
-## Phase 1 scope
-
-The foundation includes React/TypeScript/Vite, a TypeScript HTTP API, one shared SQLite database, shared API contracts and timing policy, tracked migrations, an idempotent foundation seed, and the uploaded-wireframe screen map.
-
-The Phase 1 entry scaffold has been extended with working authentication and the UC/customer/provider layouts. The original foundation evidence remains in PHASE_1.md. No real payment, SMS, phone call or home service occurs.
+The local prototype includes all seven development phases. Two independent browser sessions share one SQLite database for booking, professional check-in, replacement, customer recovery and completion. [Phase 7 handoff](PHASE_7.md) covers the final checks and operator controls.
 
 ## Install and run
 
@@ -67,7 +59,15 @@ Startup also runs pending migrations and the repeatable foundation seed. The fou
 
 Migration checksums detect edits to already-applied SQL; use a new migration for subsequent schema changes. Transactions use SQLite write locks. Booking and replacement acceptance revalidate capacity and commit assignment, reservation, history and notification records together. Constraints prevent two active assignments per booking and overlapping active provider reservations.
 
-Phase 1 does not offer a destructive reset command. Later demo reset will rebuild only the isolated demo fixture set. Integration tests create and clean their own temporary databases.
+## Run the local demonstration
+
+1. Set `DEMO_MODE=true` in `.env` and choose a local `DEMO_OPERATOR_KEY`. Restart the server. The example key is only for a fictional local demonstration.
+2. Sign in as the customer and professional in separate browser profiles. Open `/demo` in a third profile and enter the operator key. The operator can act as either replacement professional without creating another public login.
+3. For a repeatable walkthrough, select **Scenarios and reset → Reset demo → Confirm reset**. This replaces **all appointments and activity for the seeded repeat customer**, including newly added bookings on that account. Separately registered customers retain their bookings. Sessions refresh. The shared clock pauses at 1 pm IST with a 3 pm appointment on an available day.
+4. Open `demo-upcoming` in both portals. Leave **Jump directly** off. Advance through S − 60, 50, 45 and 40 minutes for the first prompt, required check-in, reminder and first call. The other calls start at S − 38 and 36. At S − 35, three unanswered results open a search. The S − 15 uncertainty notice is conditional. Open offers expire at S + 15.
+5. Accept as Imran for a ten-minute delay. The customer can wait, reschedule, cancel or request a representative. Advance to arrival, mark arrival as the replacement, have the customer explicitly start service, then mark it complete. A new signup starts with empty history.
+
+The server scheduler continues with closed tabs. It stops when the server stops and reconciles overdue work on restart. **Jump directly** reproduces downtime without inventing past calls. Set `DEMO_MODE=false` and restart to return to wall time and disable operator controls. Communication, travel assumptions and support connections are simulated. No real payment, call, chat or dispatch occurs.
 
 ## Checks
 
@@ -80,18 +80,7 @@ npm run smoke:dev
 npm run test:e2e
 ```
 
-Integration tests cover repeatable migrations/seed, assignment uniqueness, reservation conflicts and rollback, cancellation reasons, booking/assignment ownership links, shared persistence and the read-only foundation API. Test evidence and remaining work are in PHASE_1.md.
-
-The production smoke command builds and serves the frontend/API together on an isolated ephemeral port. The development smoke command verifies Vite module serving, the real /api proxy, SQLite readiness and server-rendered role-selection markup. These checks do not replace a browser screenshot/interaction review.
-
-Phase 1 endpoints:
-
-| Endpoint | Result |
-| --- | --- |
-| GET /api/health | Live database/schema readiness, no private paths or identities |
-| GET /api/foundation | Shared timeline policy, demo catalogue and truthful unimplemented capabilities |
-
-The foundation endpoints remain read-only. Phase 2 also exposes /api/auth/customer/signup, /api/auth/login, /api/auth/session, /api/auth/logout, /api/profile, ownership-protected /api/bookings and provider-scoped /api/professional/appointments. Additional booking/reliability routes belong to the integrated later phases.
+Install the Chromium browser for Playwright with `npx playwright install chromium` if needed. Run `npm run verify` for type checking, unit and integration tests, production build, browser journeys and both smoke tests. Checks use isolated databases. The verification summary and screenshots are written under `.local/`.
 
 ## Source-of-truth timing
 
@@ -105,7 +94,7 @@ design/reference-manifest.md maps all six customer and eight provider HTML scree
 
 The existing documents' statements that the archives were unavailable describe the earlier drafting session. Phase 1 has now inspected their local copies; the reference manifest records the verified current state. No product/timing requirements were changed.
 
-Fonts and external images in the HTML are not guaranteed offline. The app uses local CSS/SVG and explicit font fallbacks, without executing wireframe CDN scripts. See design/visual-review.md for differences and pending visual checks.
+Fonts and external images in the HTML are not guaranteed offline. The app uses local CSS/SVG and explicit font fallbacks, without executing wireframe CDN scripts. See design/visual-review.md for differences and visual review notes.
 
 Technical references checked during scaffolding:
 

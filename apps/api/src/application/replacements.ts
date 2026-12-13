@@ -29,15 +29,17 @@ const searchSql = `SELECT s.*, b.customer_id, b.version AS booking_version, b.sc
 
 /** Fictional pool availability; no additional provider login accounts are created. */
 export function seedReplacementPool(db: DatabaseSync, clock: Clock) {
-  transaction(db, () => {
-    for (const [provider, offset] of [['replacement-on-time',0],['replacement-later',10]] as const) {
-      if (!db.prepare('SELECT id FROM providers WHERE id = ? AND user_id IS NULL').get(provider)) continue;
-      db.prepare('INSERT INTO replacement_provider_settings(provider_id,arrival_offset_minutes) VALUES (?, ?) ON CONFLICT(provider_id) DO NOTHING').run(provider, offset);
-      for (const date of bookingDates(clock.read().nowAt)) db.prepare(`INSERT INTO provider_availability(id,provider_id,starts_at,ends_at)
-        VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`).run(`${provider}-recovery-${date}`, provider,
-          new Date(`${date}T09:00:00+05:30`).toISOString(), new Date(`${date}T20:00:00+05:30`).toISOString());
-    }
-  });
+  transaction(db, () => extendReplacementPool(db, clock));
+}
+
+export function extendReplacementPool(db: DatabaseSync, clock: Clock) {
+  for (const [provider, offset] of [['replacement-on-time',0],['replacement-later',10]] as const) {
+    if (!db.prepare('SELECT id FROM providers WHERE id = ? AND user_id IS NULL').get(provider)) continue;
+    db.prepare('INSERT INTO replacement_provider_settings(provider_id,arrival_offset_minutes) VALUES (?, ?) ON CONFLICT(provider_id) DO NOTHING').run(provider, offset);
+    for (const date of bookingDates(clock.read().nowAt)) db.prepare(`INSERT INTO provider_availability(id,provider_id,starts_at,ends_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`).run(`${provider}-recovery-${date}`, provider,
+        new Date(`${date}T09:00:00+05:30`).toISOString(), new Date(`${date}T20:00:00+05:30`).toISOString());
+  }
 }
 
 export function createReplacementService(db: DatabaseSync, clock: Clock) {
@@ -56,11 +58,12 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
         .get(search.booking_id, search.source_assignment_id, search.schedule_revision, search.source_eta_revision);
   }
   function candidates(search: Search): Candidate[] {
-    const providers = db.prepare(`SELECT p.id, settings.arrival_offset_minutes, settings.travel_minutes
+    if (db.prepare('SELECT no_slots FROM demo_scenarios').get()?.no_slots) return [];
+    const providers = db.prepare(`SELECT p.id, CASE WHEN settings.scenario = 'late_16' THEN 16 ELSE settings.arrival_offset_minutes END AS arrival_offset_minutes, settings.travel_minutes
       FROM providers p JOIN replacement_provider_settings settings ON settings.provider_id = p.id
       JOIN provider_services ps ON ps.provider_id = p.id AND ps.service_id = ?
       JOIN provider_service_areas pa ON pa.provider_id = p.id AND pa.service_area_id = ?
-      WHERE settings.enabled = 1 AND p.id != ? ORDER BY p.id`)
+      WHERE settings.enabled = 1 AND settings.scenario NOT IN ('busy','out_of_area') AND p.id != ? ORDER BY p.id`)
       .all(search.service_id, search.service_area_id, search.source_provider_id);
     const result: Candidate[] = [];
     const start = Date.parse(search.scheduled_start_at);
@@ -124,7 +127,7 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
       ORDER BY s.opened_at DESC,o.proposed_arrival_at,p.id LIMIT 100`).all() as unknown as ReplacementOfferView[];
   }
   function snapshot(user: SessionUser, bookingId: string): RecoverySnapshot {
-    const row = db.prepare(`SELECT b.*,a.id AS assignment_id,a.version AS assignment_version,a.eta_at,a.eta_revision,p.name
+    const row = db.prepare(`SELECT b.*,a.id AS assignment_id,a.version AS assignment_version,a.arrival_reported_at,a.eta_at,a.eta_revision,p.name
       FROM bookings b LEFT JOIN assignments a ON a.id = b.active_assignment_id LEFT JOIN providers p ON p.id = a.provider_id
       WHERE b.id = ? AND b.customer_id = ?`).get(bookingId, user.id);
     if (!row || user.role !== 'customer') throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.');
@@ -140,8 +143,10 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
       professionalName: typeof row.name === 'string' ? row.name : null, etaAt: eta,
       etaRevision: row.eta_revision == null ? null : Number(row.eta_revision),
       searchState: (db.prepare('SELECT state FROM replacement_searches WHERE booking_id = ? AND schedule_revision = ? ORDER BY rowid DESC LIMIT 1').get(bookingId, row.schedule_revision!)?.state as string | undefined) ?? null,
-      replacementAssigned: !!row.assignment_id && !!db.prepare("SELECT id FROM assignments WHERE booking_id = ? AND schedule_revision = ? AND state = 'unassigned_unresponsive' LIMIT 1").get(bookingId, row.schedule_revision!),
-      consentRequired: !!eta && eta > String(row.scheduled_start_at), consentAccepted: accepted,
+      replacementAssigned: !!row.assignment_id && !!db.prepare(`SELECT 1 FROM replacement_offers o JOIN replacement_searches s ON s.id = o.search_id
+        JOIN assignments a ON a.id = ? AND a.provider_id = o.provider_id AND a.booking_id = s.booking_id AND a.schedule_revision = s.schedule_revision
+        WHERE o.state = 'accepted'`).get(row.assignment_id),
+      consentRequired: !row.arrival_reported_at && !!eta && eta > String(row.scheduled_start_at), consentAccepted: accepted,
     };
   }
   function emit(bookingId: string, actor: string, actorId: string, simulatedActorId: string | null, type: string,
@@ -163,7 +168,7 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
       if (!offer) throw new ApiError(404, 'NOT_FOUND', 'Offer not found.');
       const search = db.prepare(`${searchSql} WHERE s.id = ?`).get(offer.search_id!) as unknown as Search;
       if (!active(search) || offer.state !== 'open') throw new ApiError(409, 'SEARCH_CLOSED', 'This offer is no longer open. Refresh the offers.');
-      if (body.expectedBookingVersion !== search.booking_version || body.expectedSearchVersion !== search.version || body.expectedOfferVersion !== offer.version) throw new ApiError(409, 'VERSION_CONFLICT', 'This appointment or offer changed. Refresh before accepting.');
+      if (body.expectedBookingVersion !== search.booking_version || body.expectedSearchVersion !== search.version || body.expectedOfferVersion !== offer.version) throw new ApiError(409, 'VERSION_CONFLICT', 'This appointment or offer changed. Refresh before accepting.', { booking: search.booking_version, search: search.version, offer: Number(offer.version) });
       if (clock.read().nowAt >= String(offer.expires_at)) throw new ApiError(409, 'OFFER_EXPIRED', 'This rescue offer has expired.');
       const candidate = candidates(search).find((item) => item.providerId === providerId);
       if (!candidate || candidate.arrivalAt !== offer.proposed_arrival_at || candidate.endAt !== offer.proposed_end_at) throw new ApiError(409, 'OFFER_UNAVAILABLE', 'Capacity or arrival time changed. Refresh the available offers.');
@@ -189,7 +194,7 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
         .run(cycleId, search.booking_id, assignmentId, search.schedule_revision,
           iso(start - policy.firstPromptBeforeMinutes * minute), iso(start - policy.requiredCheckInBeforeMinutes * minute),
           iso(start - policy.reminderBeforeMinutes * minute), iso(start - policy.humanEscalationBeforeMinutes * minute), nowAt, late ? 'delayed' : 'on_time');
-      const message = late ? 'We arranged another professional with a revised arrival time. We are sorry for the delay. Please choose whether to wait; your agreement has not been assumed.' : 'Another professional has accepted your appointment and confirmed the original arrival time.';
+      const message = reason + ' ' + (late ? 'We arranged another professional with a revised arrival time. We are sorry for the delay. Please choose whether to wait; your agreement has not been assumed.' : 'Another professional has accepted your appointment and confirmed the original arrival time.');
       emit(search.booking_id, operator ? 'demo_operator' : 'professional', operator ? 'local-demo-operator' : providerId, operator ? providerId : null,
         'replacement_assigned', message, { oldAssignmentId: search.source_assignment_id, assignmentId, providerId, etaAt: candidate.arrivalAt, scheduleRevision: search.schedule_revision }, [
           { userId: search.customer_id, message }, { providerId, message: 'Your replacement assignment is confirmed. Customer approval is required before service starts; review the arrival decision.' },
@@ -203,7 +208,7 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
       const offer = db.prepare(`SELECT o.id,o.version,s.state AS search_state,s.booking_id FROM replacement_offers o
         JOIN replacement_searches s ON s.id = o.search_id WHERE o.id = ? AND o.provider_id = ? AND o.state = 'open'`).get(offerId, providerId);
       if (!offer || offer.search_state !== 'open') throw new ApiError(409, 'SEARCH_CLOSED', 'This offer is no longer open.');
-      if (body.expectedOfferVersion !== offer.version) throw new ApiError(409, 'VERSION_CONFLICT', 'Refresh the offer first.');
+      if (body.expectedOfferVersion !== offer.version) throw new ApiError(409, 'VERSION_CONFLICT', 'Refresh the offer first.', { offer: Number(offer.version) });
       if (typeof body.reason !== 'string' || body.reason.trim().length < 5 || body.reason.length > 240) throw new ApiError(400, 'REASON_REQUIRED', 'Explain why this offer cannot be accepted.');
       db.prepare("UPDATE replacement_offers SET state = 'declined', version = version + 1 WHERE id = ?").run(offerId);
       emit(String(offer.booking_id), operator ? 'demo_operator' : 'professional', operator ? 'local-demo-operator' : providerId,
@@ -216,7 +221,7 @@ export function createReplacementService(db: DatabaseSync, clock: Clock) {
     return transaction(db, () => idempotent(db, user.id, `arrival-consent:${bookingId}`, body, clock.read().nowAt, () => {
       const state = snapshot(user, bookingId);
       if (['cancelled_by_customer','completed','in_service'].includes(state.lifecycle) || !state.assignmentId) throw new ApiError(409, 'BOOKING_TERMINAL', 'This appointment is not awaiting an arrival decision.');
-      if (body.expectedBookingVersion !== state.bookingVersion || body.assignmentId !== state.assignmentId || body.expectedAssignmentVersion !== state.assignmentVersion || body.scheduleRevision !== state.scheduleRevision || body.etaRevision !== state.etaRevision) throw new ApiError(409, 'VERSION_CONFLICT', 'The professional or arrival time changed. Review the latest update.');
+      if (body.expectedBookingVersion !== state.bookingVersion || body.assignmentId !== state.assignmentId || body.expectedAssignmentVersion !== state.assignmentVersion || body.scheduleRevision !== state.scheduleRevision || body.etaRevision !== state.etaRevision) throw new ApiError(409, 'VERSION_CONFLICT', 'The professional or arrival time changed. Review the latest update.', { booking: state.bookingVersion, assignment: state.assignmentVersion, schedule: state.scheduleRevision, eta: state.etaRevision });
       if (!state.consentRequired || !state.etaAt || state.etaAt <= clock.read().nowAt) throw new ApiError(409, 'INVALID_ETA', 'Review a current future arrival time before choosing to wait.');
       if (!state.consentAccepted) {
         db.prepare("INSERT INTO customer_decisions VALUES (?, ?, ?, ?, ?, 'wait_for_eta', ?)").run(randomUUID(), bookingId, state.assignmentId, state.scheduleRevision, state.etaRevision, clock.read().nowAt);

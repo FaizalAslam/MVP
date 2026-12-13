@@ -7,10 +7,10 @@ export const isHistory = (booking: BookingSummary) => ['completed','cancelled_by
 export function bookingStatus(booking: BookingSummary) {
   if (booking.lifecycle === 'completed') return 'Completed';
   if (booking.lifecycle === 'cancelled_by_customer') return 'Cancelled';
-  if (booking.lifecycle === 'in_service') return 'Service in progress';
   if (booking.assignment?.state === 'declined') return 'Request declined';
   if (booking.assignment?.state === 'cancelled_by_provider') return 'Professional cancelled';
   if (booking.assignment?.state === 'unassigned_unresponsive' || booking.assignment?.state === 'superseded') return 'Reassigned';
+  if (booking.lifecycle === 'in_service') return 'Service in progress';
   if (booking.assignment?.state === 'offered') return 'Awaiting acceptance';
   if (booking.assignment?.etaAt && booking.assignment.etaAt > booking.startAt) return 'Arrival delayed';
   if (booking.lifecycle === 'needs_recovery') return 'Needs attention';

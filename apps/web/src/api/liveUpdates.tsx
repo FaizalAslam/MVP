@@ -14,7 +14,15 @@ export function LiveUpdates({ children }: { children: ReactNode }) {
     setConnection('connecting');
     const stream = new EventSource('/api/events');
     let polling: ReturnType<typeof setInterval> | undefined;
-    function connected() {
+    let generation: string | undefined;
+    const reset = () => {
+      stream.close();
+      if (location.pathname !== '/demo') location.replace(user?.role === 'customer' ? '/bookings' : '/professional/appointments');
+    };
+    stream.addEventListener('reset', reset);
+    function connected(event: MessageEvent) {
+      if (generation && generation !== event.data) { reset(); return; }
+      generation = event.data;
       setConnection('connected');
       if (polling) clearInterval(polling);
       polling = undefined;

@@ -1,5 +1,11 @@
 # Visual review status
 
+## Phase 7 handoff
+
+Compared Chromium captures to the supplied HTML layout specifications and embedded homepage art. The final shell run used 1440 × 1024 and 390 × 884 viewports. Desktop Home keeps the two columns, promotion, promises and spotlight in a centred 1152 px content area. The clock and inbox add a row under the header. Mobile bookings stack above a three-item navigation bar with bottom clearance.
+
+Reviewed the scenario controls and the customer reassignment and arrival dialogs at 390 × 844. Labels wrap within the panel and restoring a professional leaves service start with the customer. Font fallbacks and SVG icons differ from the originals. Neither archive contains rendered full-screen screenshots for a pixel comparison. The notes below describe earlier milestones.
+
 ## Phase 5 replacement verification
 
 Reviewed the replacement offer cards, customer late-replacement decision, original-professional Reassigned state, and revised-ETA/consent states at desktop 1440 x 1000 and mobile 390 x 844. The customer sees one waiting action in the integrated recovery panel, with alternate-time, cancellation and direct representative options alongside it. Delayed booking badges use the warning colours; the removed professional has no check-in or arrival action. Browser checks found no horizontal overflow or runtime errors.
